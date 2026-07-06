@@ -17,7 +17,9 @@ import {
   Check,
   AlertCircle,
   Download,
-  BookOpen
+  BookOpen,
+  Share2,
+  Loader2
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { ReversePromptAnalysis, HistoryItem, ActiveTab } from "./types";
@@ -79,17 +81,26 @@ export default function App() {
   // UI Navigation tab
   const [activeTab, setActiveTab] = useState<ActiveTab>("prompts");
 
+  // Share States
+  const [isLoadingShare, setIsLoadingShare] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareCopied, setShareCopied] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load history on initialization
+  // Load history on initialization and fetch shared snapshot if share URL param exists
   useEffect(() => {
     const saved = localStorage.getItem("reverse_prompt_history");
+    const params = new URLSearchParams(window.location.search);
+    const shareId = params.get("share");
+
     if (saved) {
       try {
         const parsed = JSON.parse(saved) as HistoryItem[];
         setHistory(parsed);
-        if (parsed.length > 0) {
-          // Auto-select latest item by default
+        if (parsed.length > 0 && !shareId) {
+          // Auto-select latest item by default only if we are not loading a share snapshot
           setAnalysisResult(parsed[0].analysis);
           setSelectedImage(parsed[0].imageUrl);
           setActiveHistoryId(parsed[0].id);
@@ -97,6 +108,31 @@ export default function App() {
       } catch (e) {
         console.error("Error loading local history", e);
       }
+    }
+
+    if (shareId) {
+      const loadSharedSnapshot = async () => {
+        setIsLoadingShare(true);
+        setShareError(null);
+        try {
+          const response = await fetch(`/api/share/${shareId}`);
+          if (!response.ok) {
+            const errData = await response.json().catch(() => ({}));
+            throw new Error(errData.error || "Failed to load shared snapshot.");
+          }
+          const data = await response.json();
+          setSelectedImage(data.imageUrl);
+          setAnalysisResult(data.analysis);
+          setFileSize(data.fileSize || null);
+          setActiveTab("prompts");
+        } catch (err: any) {
+          console.error("Error loading share:", err);
+          setShareError(err.message || "The shared link is invalid or has expired.");
+        } finally {
+          setIsLoadingShare(false);
+        }
+      };
+      loadSharedSnapshot();
     }
   }, []);
 
@@ -275,6 +311,43 @@ export default function App() {
     }
   };
 
+  // Generate unique Share link snapshotting current state
+  const handleShare = async () => {
+    if (!analysisResult) return;
+    setIsSharing(true);
+    setShareCopied(false);
+    try {
+      const response = await fetch("/api/share", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          imageUrl: selectedImage,
+          analysis: analysisResult,
+          fileSize: fileSize,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error("Failed to generate shared link.");
+      }
+
+      const data = await response.json();
+      const generatedLink = `${window.location.origin}${window.location.pathname}?share=${data.id}`;
+      
+      // Copy to clipboard
+      await navigator.clipboard.writeText(generatedLink);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 3000);
+    } catch (err: any) {
+      console.error(err);
+      setError("Failed to create share link. Please try again.");
+    } finally {
+      setIsSharing(false);
+    }
+  };
+
   // Export current Analysis as markdown file
   const handleExportMarkdown = () => {
     if (!analysisResult) return;
@@ -335,6 +408,9 @@ ${analysisResult.gptImagePrompt}
 \`\`\`
 ${analysisResult.negativePrompt}
 \`\`\`
+
+---
+*Designed by- Prashant Sharma*
 `;
 
     const blob = new Blob([mdContent], { type: "text/markdown" });
@@ -347,6 +423,20 @@ ${analysisResult.negativePrompt}
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
+
+  if (isLoadingShare) {
+    return (
+      <div className="min-h-screen bg-nm-canvas flex flex-col items-center justify-center font-sans text-slate-800" id="share-loading-container">
+        <div className="nm-flat-raised rounded-[28px] p-8 max-w-sm text-center flex flex-col items-center justify-center gap-4">
+          <Loader2 className="w-10 h-10 text-indigo-600 animate-spin" />
+          <h3 className="font-extrabold text-lg text-slate-800">Retrieving Share Snapshot</h3>
+          <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">
+            Accessing ReversePrompt Studio Cloud Archive...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-nm-canvas flex flex-col font-sans text-slate-800" id="app-root-container">
@@ -413,6 +503,24 @@ ${analysisResult.negativePrompt}
 
         {/* Bento Grid Space */}
         <main className="flex-1 overflow-y-auto p-6 space-y-6">
+          {shareError && (
+            <div className="max-w-7xl mx-auto p-5 nm-flat-raised rounded-[24px] border border-red-200/40 bg-red-50/30 flex items-start justify-between gap-3 animate-fade-in" id="share-error-banner">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="text-sm font-extrabold text-red-800">Failed to Load Share Link</h4>
+                  <p className="text-xs font-bold text-red-600 mt-0.5">{shareError}</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShareError(null)}
+                className="text-red-500 hover:text-red-800 text-xs font-black cursor-pointer px-2 py-1 nm-btn-flat rounded-xl"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6" id="bento-grid-root">
             
             {/* 1. Image Source Ingest Card (col-span-4, Bento Grid style) */}
@@ -579,13 +687,38 @@ ${analysisResult.negativePrompt}
                   PRIMARY CORE: <span className="text-indigo-400 font-extrabold">Vision Pipeline</span>
                 </div>
                 {analysisResult && (
-                  <button
-                    onClick={handleExportMarkdown}
-                    className="flex items-center gap-1.5 px-4.5 py-2 bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-500/25 text-indigo-300 rounded-xl font-bold font-sans tracking-wide text-xs transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Export Deconstruction (.md)
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={handleShare}
+                      disabled={isSharing}
+                      className="flex items-center gap-1.5 px-4.5 py-2 bg-emerald-600/35 hover:bg-emerald-600/50 border border-emerald-500/25 text-emerald-300 rounded-xl font-bold font-sans tracking-wide text-xs transition-colors cursor-pointer disabled:opacity-50 animate-fade-in"
+                    >
+                      {shareCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Link Copied!</span>
+                        </>
+                      ) : isSharing ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Generating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Share2 className="w-3.5 h-3.5" />
+                          <span>Share Snapshot</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={handleExportMarkdown}
+                      className="flex items-center gap-1.5 px-4.5 py-2 bg-indigo-600/35 hover:bg-indigo-600/50 border border-indigo-500/25 text-indigo-300 rounded-xl font-bold font-sans tracking-wide text-xs transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Export Deconstruction (.md)
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -786,6 +919,14 @@ ${analysisResult.negativePrompt}
                   {activeTab === "estimator" && (
                     <ResourceEstimatorPanel analysis={analysisResult} />
                   )}
+                </div>
+
+                {/* Neomorphic Watermark */}
+                <div className="flex justify-center items-center py-4 mt-6 animate-fade-in" id="prashant-sharma-watermark">
+                  <div className="nm-inset-sm px-5 py-2.5 rounded-2xl flex items-center gap-2 text-[10px] font-mono font-black text-indigo-700/60 uppercase tracking-widest border border-indigo-100/30">
+                    <Sparkles className="w-4 h-4 text-indigo-500/50 animate-pulse" />
+                    <span>Designed by- Prashant Sharma</span>
+                  </div>
                 </div>
 
               </div>

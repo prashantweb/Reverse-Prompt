@@ -1,5 +1,6 @@
 import express from "express";
 import path from "path";
+import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
@@ -124,6 +125,75 @@ Follow these prompt engineering design criteria:
     } catch (error: any) {
       console.error("Prompt Generation Error:", error);
       return res.status(500).json({ error: error.message || "Failed to analyze image and generate reverse prompts." });
+    }
+  });
+
+  // Local shares database helper
+  const SHARES_FILE = path.join(process.cwd(), "shares.json");
+
+  const readShares = (): Record<string, any> => {
+    if (!fs.existsSync(SHARES_FILE)) {
+      return {};
+    }
+    try {
+      const data = fs.readFileSync(SHARES_FILE, "utf-8");
+      return JSON.parse(data);
+    } catch (err) {
+      console.error("Error reading shares file:", err);
+      return {};
+    }
+  };
+
+  const writeShare = (id: string, shareData: any): void => {
+    try {
+      const shares = readShares();
+      shares[id] = shareData;
+      fs.writeFileSync(SHARES_FILE, JSON.stringify(shares, null, 2), "utf-8");
+    } catch (err) {
+      console.error("Error writing shares file:", err);
+    }
+  };
+
+  // API endpoint to snapshot/share an analysis result
+  app.post("/api/share", (req, res) => {
+    try {
+      const { imageUrl, analysis, fileSize } = req.body;
+      if (!analysis) {
+        return res.status(400).json({ error: "No analysis result provided to share." });
+      }
+
+      // Generate a unique 8-character ID for the share link
+      const id = Math.random().toString(36).substring(2, 10);
+      const snapshot = {
+        imageUrl,
+        analysis,
+        fileSize,
+        timestamp: Date.now()
+      };
+
+      writeShare(id, snapshot);
+      return res.json({ id });
+    } catch (err: any) {
+      console.error("Share snapshot generation error:", err);
+      return res.status(500).json({ error: err.message || "Failed to generate share snapshot." });
+    }
+  });
+
+  // API endpoint to retrieve a shared analysis result by ID
+  app.get("/api/share/:id", (req, res) => {
+    try {
+      const { id } = req.params;
+      const shares = readShares();
+      const snapshot = shares[id];
+
+      if (!snapshot) {
+        return res.status(404).json({ error: "Shared prompt snapshot not found or has expired." });
+      }
+
+      return res.json(snapshot);
+    } catch (err: any) {
+      console.error("Share snapshot retrieval error:", err);
+      return res.status(500).json({ error: err.message || "Failed to retrieve share snapshot." });
     }
   });
 
