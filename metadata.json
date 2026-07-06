@@ -1,0 +1,6 @@
+{
+  "name": "ReversePrompt Studio",
+  "description": "Reverse-engineer any image into highly structured scene data and optimized text-to-image prompts for Flux, Midjourney, SDXL, and more.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
